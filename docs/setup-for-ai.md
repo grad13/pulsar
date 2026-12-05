@@ -1,3 +1,5 @@
+<p align="right"><a href="../README.md">English</a> | <a href="../README.ja.md">日本語</a> | <strong>Agents</strong></p>
+
 # Setup & Operations Guide for AI Agents
 
 This document is written so an AI coding agent (Antigravity, Claude Code, Codex) can install, configure, verify, and operate **pulsar** end-to-end with minimal human intervention.

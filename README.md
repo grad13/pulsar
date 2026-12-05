@@ -1,4 +1,4 @@
-<p align="right"><a href="docs/setup-for-ai.md">For AI Agents</a> · <a href="docs/examples.md">Examples</a> &nbsp;|&nbsp; <strong>English</strong> / <a href="README.ja.md">日本語</a></p>
+<p align="right"><strong>English</strong> | <a href="README.ja.md">日本語</a> | <a href="docs/setup-for-ai.md">Agents</a></p>
 
 # pulsar
 
