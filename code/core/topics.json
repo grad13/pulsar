@@ -1,0 +1,15 @@
+{
+  "topics": [
+    { "name": "general" },
+    { "name": "hello" },
+    { "name": "ops", "official_role": true },
+    { "name": "backend", "official_role": true, "subtopic": "versioned" },
+    { "name": "frontend", "official_role": true }
+  ],
+  "reserved_non_roles": [
+    "all",
+    "user",
+    "general",
+    "hello"
+  ]
+}
