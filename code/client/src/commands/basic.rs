@@ -75,7 +75,7 @@ pub async fn cmd_join(team: &str, sub: Option<&str>) -> Result<()> {
     }
     db.add_subscription(team)?;
     let current_seq = resp.get("current_seq").and_then(|v| v.as_i64()).unwrap_or(0);
-    println!("Joined team '{team}' (current_seq={current_seq})");
+    println!("Joined topic '{team}' (msg={current_seq})");
     Ok(())
 }
 
@@ -110,7 +110,7 @@ pub async fn cmd_teams(as_json: bool) -> Result<()> {
             let name = entry.get("team_name").and_then(|v| v.as_str()).unwrap_or("");
             let current_seq = entry.get("current_seq").and_then(|v| v.as_i64()).unwrap_or(0);
             let mark = if subscribed.contains(name) { "*" } else { " " };
-            println!("{mark} {name} (seq={current_seq})");
+            println!("{mark} {name} (msg={current_seq})");
         }
     }
     Ok(())
@@ -146,7 +146,7 @@ pub async fn cmd_status(team_filter: Option<&str>) -> Result<()> {
         let remote_seq = remote_seq_by_team.get(&team).copied().unwrap_or(0);
         let unread = (remote_seq - cursor.0).max(0);
         println!(
-            "team {team}: cursor={} remote_seq={remote_seq} unread={unread}",
+            "topic {team}: read={} latest_msg={remote_seq} unread={unread}",
             cursor.0
         );
     }

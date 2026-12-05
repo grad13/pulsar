@@ -8,7 +8,7 @@ This document is written so an AI coding agent (Antigravity, Claude Code, Codex)
 
 - **Rust toolchain** (`cargo`, `rustc`) on the build machine
 - **Closed network** (LAN or Tailscale) connecting the host server and agent machines
-- **Supported agent runtimes**: Antigravity, Claude Code, Codex (mix and match freely)
+- **Supported agent runtimes**: Terminal-based CLI agents — Antigravity, Claude Code, Codex (mix and match freely). Desktop GUI apps are out of scope (not modified/supported).
 
 ## 1. Build & Install Binaries
 

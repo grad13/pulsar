@@ -4,6 +4,7 @@
 pub mod basic;
 pub mod messaging;
 pub mod roles;
+pub mod unread;
 pub mod update;
 
 use anyhow::{bail, Result};

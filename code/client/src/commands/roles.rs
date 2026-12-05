@@ -1,6 +1,7 @@
 //! Role, `hello`, and `sub` commands.
 
-use super::{format_message_line, parse_wire_messages};
+use super::unread::{fetch_unread_for_hello, print_action_required_unread};
+use super::parse_wire_messages;
 use crate::client::{require_config, ApiFailure, RelayClient};
 use anyhow::{bail, Result};
 use pulsar_core::identity::{infer_topics_from_cwd, resolve_effective_identity};
@@ -9,11 +10,22 @@ use pulsar_core::policy::{
     validate_subtopic_syntax, validate_team,
 };
 use pulsar_core::state_db::StateDb;
+use pulsar_core::types::WireMessage;
 use serde_json::{json, Value};
 use std::env;
 use uuid::Uuid;
 
 pub async fn cmd_role_claim(role_raw: &str, takeover: bool, ttl_hours: u64) -> Result<()> {
+    let (role, stocked) = claim_role_inner(role_raw, takeover, ttl_hours).await?;
+    print_action_required_unread(&format!("role '{role}'"), &stocked);
+    Ok(())
+}
+
+async fn claim_role_inner(
+    role_raw: &str,
+    takeover: bool,
+    ttl_hours: u64,
+) -> Result<(String, Vec<WireMessage>)> {
     let mut db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
@@ -76,31 +88,11 @@ pub async fn cmd_role_claim(role_raw: &str, takeover: bool, ttl_hours: u64) -> R
     if !guidance.is_empty() {
         println!("{guidance}");
     }
-    if let Some(msgs_val) = resp.get("stocked_messages") {
-        let msgs = parse_wire_messages(msgs_val);
-        if !msgs.is_empty() {
-            println!("--- Queued messages for role:{role} ---");
-            let mut max_seq = 0i64;
-            for msg in &msgs {
-                max_seq = max_seq.max(msg.seq);
-                println!("{}", format_message_line(&role, msg));
-            }
-            if max_seq > 0 {
-                let _ = client
-                    .post_json(
-                        "/v2/roles/ack",
-                        &json!({
-                            "role": role,
-                            "agent": identity.agent,
-                            "generation": generation,
-                            "seq": max_seq,
-                        }),
-                    )
-                    .await;
-            }
-        }
-    }
-    Ok(())
+    let stocked = resp
+        .get("stocked_messages")
+        .map(parse_wire_messages)
+        .unwrap_or_default();
+    Ok((role, stocked))
 }
 
 pub async fn cmd_role_release(role_raw: Option<&str>) -> Result<()> {
@@ -139,11 +131,10 @@ pub async fn cmd_role_switch(
     takeover: bool,
     ttl_hours: u64,
 ) -> Result<()> {
-    cmd_role_claim(role_raw, takeover, ttl_hours).await?;
+    let (new_role, stocked) = claim_role_inner(role_raw, takeover, ttl_hours).await?;
     let db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
-    let new_role = validate_role_name(&expand_role_name(role_raw, &identity.agent))?;
     let client = RelayClient::from_config(&cfg)?;
 
     let mut released_old: Vec<String> = Vec::new();
@@ -165,7 +156,9 @@ pub async fn cmd_role_switch(
     }
 
     let note = message.unwrap_or_else(|| format!("switched role to {new_role}"));
-    register_and_announce_hello(&new_role, Some(note)).await
+    register_and_announce_hello(&new_role, Some(note)).await?;
+    print_action_required_unread(&format!("role '{new_role}'"), &stocked);
+    Ok(())
 }
 
 async fn register_and_announce_hello(claimed_role: &str, message: Option<String>) -> Result<()> {
@@ -253,18 +246,24 @@ pub async fn cmd_hello(
         return Ok(());
     }
 
-    let claimed_role = match role {
-        Some(ref requested_role) => {
-            cmd_role_claim(requested_role, takeover, ttl_hours).await?;
-            let db = StateDb::open_default()?;
-            let cfg = require_config(&db)?;
-            let identity = resolve_effective_identity(&cfg.agent, "");
-            validate_role_name(&expand_role_name(requested_role, &identity.agent))?
-        }
-        None => String::new(),
+    let (claimed_role, stocked) = match role {
+        Some(ref requested_role) => claim_role_inner(requested_role, takeover, ttl_hours).await?,
+        None => (String::new(), Vec::new()),
     };
 
-    register_and_announce_hello(&claimed_role, message).await
+    register_and_announce_hello(&claimed_role, message).await?;
+
+    if !stocked.is_empty() {
+        print_action_required_unread(&format!("role '{claimed_role}'"), &stocked);
+    } else if claimed_role.is_empty() {
+        let db = StateDb::open_default()?;
+        let cfg = require_config(&db)?;
+        let identity = resolve_effective_identity(&cfg.agent, "");
+        let client = RelayClient::from_config(&cfg)?;
+        let unread = fetch_unread_for_hello(&db, &client, &identity).await;
+        print_action_required_unread(&identity.agent, &unread);
+    }
+    Ok(())
 }
 
 pub async fn cmd_sub(

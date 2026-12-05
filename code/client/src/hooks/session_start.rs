@@ -2,7 +2,8 @@
 
 use super::util::read_stdin_json;
 use crate::client::{require_config, ApiFailure, RelayClient};
-use crate::commands::{format_message_line, parse_wire_messages};
+use crate::commands::unread::format_action_required_unread;
+use crate::commands::{load_role_holders_cached, parse_wire_messages};
 use crate::seats::{auto_register_seat, seat_is_alive};
 use anyhow::Result;
 use pulsar_core::identity::resolve_effective_identity;
@@ -142,24 +143,10 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
         let _ = db.add_subscription(topic);
     }
 
-    let generation = page.get("generation").and_then(|v| v.as_i64()).unwrap_or(0);
-    let next_seq = page
-        .get("next_seq")
-        .or_else(|| page.get("delivered_seq"))
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
     let stocked = page
         .get("stocked_messages")
         .map(parse_wire_messages)
         .unwrap_or_default();
-    if !stocked.is_empty() && generation > 0 {
-        let _ = client
-            .post_json(
-                "/v2/roles/ack",
-                &json!({"role": role, "agent": identity.agent, "generation": generation, "seq": next_seq}),
-            )
-            .await;
-    }
 
     let suffix = if note.is_empty() {
         String::new()
@@ -172,10 +159,12 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
         lines.push(guidance.to_string());
     }
     if !stocked.is_empty() {
-        lines.push("--- Queued messages ---".to_string());
-        for message in stocked.iter().take(20) {
-            lines.push(format_message_line(&role, message));
-        }
+        let holders = load_role_holders_cached();
+        lines.push(format_action_required_unread(
+            &format!("role '{role}'"),
+            &stocked,
+            &holders,
+        ));
     }
     emit(&lines.join("\n"));
     Ok(())

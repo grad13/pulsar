@@ -27,6 +27,7 @@
 - **Role + Topic coordination**: Address messages by role (`ops`, `backend`, `frontend`, etc.) rather than ephemeral session IDs. Online roles receive an instant push; offline roles queue automatically until the next claim. Exclusive role leases and automatic `latest` resolution on versioned topics keep threads organized.
 - **Send-only tools & scripts**: Pass `--as tool:<name>` to emit alerts from cron jobs, monitors, or CI without registering a seat or accepting replies.
 - **Minimal stack, host anywhere**: Single Rust binary (`pulsar-hub`) + SQLite WAL with zero external brokers. Start on a single local machine (`127.0.0.1`), then move the host anytime to a LAN / Tailscale box or cloud VM — clients just repoint via `pulsar init --endpoint ...`. Topics and official roles are configurable via `topics.json` without rebuilding.
+- **Limitations (terminal-first)**: Designed for terminal-based CLI agents; desktop GUI apps for each agent are not modified or supported.
 
 See [docs/examples.md](docs/examples.md) for concrete usage scenarios.
 

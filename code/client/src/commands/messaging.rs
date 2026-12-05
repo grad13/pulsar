@@ -101,8 +101,11 @@ pub async fn cmd_send(
     let payload_json = serde_json::to_value(&payload)?;
     match client.post_json("/v2/send", &payload_json).await {
         Ok(resp) => {
-            let server_seq = resp.get("server_seq").and_then(|v| v.as_i64()).unwrap_or(0);
-            println!("Sent to {team} -> {recipient} (seq={server_seq})");
+            let msg_id = resp.get("server_seq").and_then(|v| v.as_i64()).unwrap_or(0);
+            println!("Sent to {team} -> {recipient} (msg={msg_id})");
+            if tool_actor.is_none() && msg_id > 0 {
+                super::unread::ack_held_roles_for_topics(&client, &payload.from, &[(team.to_string(), ServerSeq(msg_id))]).await;
+            }
         }
         Err(e) => {
             if let Some(api_err) = e.downcast_ref::<ApiFailure>() {
@@ -280,12 +283,12 @@ pub async fn cmd_inbox(
     }
     stdout.flush()?;
 
-    // Save cursors ONLY after stdout flush succeeds (mandatory invariant)
     if !peek {
-        for (team, seq) in cursor_updates {
-            db.set_hub_cursor(&instance_id, CursorBucket::Cursors, &team, &identity.agent, seq)?;
-            db.set_hub_cursor(&instance_id, CursorBucket::TakeCursors, &team, &identity.agent, seq)?;
+        for (team, seq) in &cursor_updates {
+            db.set_hub_cursor(&instance_id, CursorBucket::Cursors, team, &identity.agent, *seq)?;
+            db.set_hub_cursor(&instance_id, CursorBucket::TakeCursors, team, &identity.agent, *seq)?;
         }
+        super::unread::ack_held_roles_for_topics(&client, &identity.agent, &cursor_updates).await;
     }
     Ok(())
 }
@@ -363,17 +366,9 @@ pub async fn cmd_search(
     };
     let mut hits: Vec<(String, WireMessage)> = Vec::new();
     for team in &teams {
-        let mut params = vec![
-            ("team", team.clone()),
-            ("q", query.to_string()),
-            ("limit", limit.to_string()),
-        ];
-        if let Some(sub_topic) = sub.filter(|s| !s.is_empty()) {
-            params.push(("sub", sub_topic.to_string()));
-        }
-        if let Some(sender) = from.filter(|s| !s.is_empty()) {
-            params.push(("from", sender.to_string()));
-        }
+        let mut params = vec![("team", team.clone()), ("q", query.to_string()), ("limit", limit.to_string())];
+        if let Some(sub_topic) = sub.filter(|s| !s.is_empty()) { params.push(("sub", sub_topic.to_string())); }
+        if let Some(sender) = from.filter(|s| !s.is_empty()) { params.push(("from", sender.to_string())); }
         if let Ok(resp) = client.get_json("/v2/history", &params).await {
             if let Some(msgs_val) = resp.get("messages") {
                 for msg in parse_wire_messages(msgs_val) {

@@ -31,14 +31,14 @@ pub fn format_nudge_with_roles(
     let body = if char_count > MAX_NUDGE_BODY_CHARS {
         let head: String = msg.body.chars().take(MAX_NUDGE_BODY_CHARS).collect();
         format!(
-            "{head} ...[truncated, seq={}: `pulsar history {team}`]",
+            "{head} ...[truncated, msg={}: `pulsar history {team}`]",
             msg.seq
         )
     } else {
         msg.body.clone()
     };
-    let seq_tag = if msg.seq > 0 {
-        format!(" [seq={}]", msg.seq)
+    let msg_tag = if msg.seq > 0 {
+        format!(" [msg={}]", msg.seq)
     } else {
         String::new()
     };
@@ -50,8 +50,8 @@ pub fn format_nudge_with_roles(
     let from = display_agent_name(&msg.from, role_holders);
     let to = display_agent_name(&msg.to, role_holders);
     match msg.sub_topic.as_deref().filter(|s| !s.is_empty()) {
-        Some(sub) => format!("[Pulsar] [{team}/{sub}]{seq_tag}{at_tag} {from} -> {to}: {body}"),
-        None => format!("[Pulsar] [{team}]{seq_tag}{at_tag} {from} -> {to}: {body}"),
+        Some(sub) => format!("[Pulsar] [{team}/{sub}]{msg_tag}{at_tag} {from} -> {to}: {body}"),
+        None => format!("[Pulsar] [{team}]{msg_tag}{at_tag} {from} -> {to}: {body}"),
     }
 }
 

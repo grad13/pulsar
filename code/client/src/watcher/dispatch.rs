@@ -53,17 +53,17 @@ pub(super) fn process_incoming_message(
                 }
                 tokio::task::spawn_blocking(move || match push_to_external(&nudge) {
                     PushOutcome::Delivered(via) => eprintln!(
-                        "{} pulsar watch: delivered team={} seq={} seat={ext_role} via={via}",
+                        "{} pulsar watch: delivered topic={} msg={} seat={ext_role} via={via}",
                         chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                         team, seq
                     ),
                     PushOutcome::Unaddressable(reason) => eprintln!(
-                        "{} pulsar watch: skip team={} seq={} seat={ext_role} reason={reason}",
+                        "{} pulsar watch: skip topic={} msg={} seat={ext_role} reason={reason}",
                         chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                         team, seq
                     ),
                     PushOutcome::Failed(err) => eprintln!(
-                        "{} pulsar watch: fail team={} seq={} seat={ext_role} err={err}",
+                        "{} pulsar watch: fail topic={} msg={} seat={ext_role} err={err}",
                         chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                         team, seq
                     ),
@@ -136,7 +136,7 @@ fn dispatch_to_matching_seats(
         match push_to_seat(db, &seat, &nudge) {
             PushOutcome::Delivered(driver) => {
                 eprintln!(
-                    "{} pulsar watch: push team={} seq={} seat={} kind={} result={}",
+                    "{} pulsar watch: push topic={} msg={} seat={} kind={} result={}",
                     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                     msg.team, msg.seq, seat.name, seat.kind, driver
                 );
@@ -156,7 +156,7 @@ fn dispatch_to_matching_seats(
             }
             PushOutcome::Unaddressable(reason) => {
                 eprintln!(
-                    "{} pulsar watch: skip team={} seq={} seat={} kind={} reason={}",
+                    "{} pulsar watch: skip topic={} msg={} seat={} kind={} reason={}",
                     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                     msg.team, msg.seq, seat.name, seat.kind, reason
                 );
@@ -172,7 +172,7 @@ fn dispatch_to_matching_seats(
             }
             PushOutcome::Failed(err) => {
                 eprintln!(
-                    "{} pulsar watch: fail team={} seq={} seat={} kind={} err={}",
+                    "{} pulsar watch: fail topic={} msg={} seat={} kind={} err={}",
                     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                     msg.team, msg.seq, seat.name, seat.kind, err
                 );
