@@ -84,6 +84,20 @@ pub(super) async fn run_maintenance_tick(client: &RelayClient) -> Result<()> {
                             status.last_unread_seq,
                         );
                     }
+                } else if status.state == "unaddressable" && status.reason == "no-agy-session-creds" {
+                    if let Some(seat) = live_seats.iter().find(|s| s.name == status.seat_name) {
+                        if matches!(db.load_agy_session(&seat.target), Ok(Some(_))) {
+                            let _ = watch.record_seat_result(
+                                &seat.name,
+                                seat.kind,
+                                "addressable",
+                                "agy-creds-recovered",
+                                0,
+                                0.0,
+                                status.last_unread_seq,
+                            );
+                        }
+                    }
                 }
             }
         }

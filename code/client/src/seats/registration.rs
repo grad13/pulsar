@@ -80,6 +80,23 @@ pub fn ensure_current_seat(db: &mut StateDb, agent: &str) {
         if !conversation_id.trim().is_empty() && !ls_addr.trim().is_empty() {
             let csrf = env::var("ANTIGRAVITY_CSRF_TOKEN").ok();
             let _ = db.save_agy_session(conversation_id.trim(), ls_addr.trim(), csrf.as_deref());
+            if let Ok(mut watch) = pulsar_core::watch_store::WatchStore::open_default() {
+                if let Ok(statuses) = watch.get_seat_statuses() {
+                    if let Some(st) = statuses.into_iter().find(|s| s.seat_name == agent) {
+                        if st.state == "unaddressable" && st.reason == "no-agy-session-creds" {
+                            let _ = watch.record_seat_result(
+                                agent,
+                                SeatKind::Agy,
+                                "addressable",
+                                "agy-creds-saved",
+                                0,
+                                0.0,
+                                st.last_unread_seq,
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     if let Ok(seats) = db.list_seats() {

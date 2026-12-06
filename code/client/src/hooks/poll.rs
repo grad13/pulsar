@@ -1,7 +1,7 @@
 //! Shared fast (<5ms) watch-cache poll used by the runtime hooks (cooldown, streak cap, cursor advance).
 
 use super::util::now_epoch;
-use crate::commands::format_message_line;
+use crate::commands::{format_message_line_with_roles, load_role_holders_cached};
 use anyhow::Result;
 use pulsar_core::identity::resolve_effective_identity;
 use pulsar_core::state_db::StateDb;
@@ -11,6 +11,21 @@ use std::collections::{HashMap, HashSet};
 
 const HOOK_COOLDOWN_SECS: i64 = 5;
 const MAX_POST_STREAK: i64 = 5;
+const MAX_HOOK_INJECT_LINES: usize = 10;
+
+/// Keeps the newest `limit` rendered lines in chronological order, prepending a skip note if truncated.
+fn select_newest_lines(lines: Vec<String>, limit: usize) -> Vec<String> {
+    if lines.len() <= limit {
+        return lines;
+    }
+    let skipped = lines.len() - limit;
+    let mut out = Vec::with_capacity(limit + 1);
+    out.push(format!(
+        "... ({skipped} older unread message(s) skipped; run `pulsar history <topic>` to inspect)"
+    ));
+    out.extend(lines.into_iter().skip(skipped));
+    out
+}
 
 /// Shared fast (<5ms) cache poll returning rendered unread lines (if any).
 pub(super) fn poll_cached_unread(runtime: &str, event: &str, claude_sid: &str) -> Result<Option<String>> {
@@ -62,13 +77,14 @@ pub(super) fn poll_cached_unread(runtime: &str, event: &str, claude_sid: &str) -
         return Ok(None);
     };
 
+    let role_holders = load_role_holders_cached();
     let mut lines = Vec::new();
     let mut max_seqs: Vec<(String, ServerSeq)> = Vec::new();
     for (team, messages) in collected {
         let mut max_seq = 0i64;
         for message in messages {
             max_seq = max_seq.max(message.seq);
-            lines.push(format_message_line(&team, &message));
+            lines.push(format_message_line_with_roles(&team, &message, &role_holders));
         }
         if max_seq > 0 {
             max_seqs.push((team, ServerSeq(max_seq)));
@@ -96,5 +112,20 @@ pub(super) fn poll_cached_unread(runtime: &str, event: &str, claude_sid: &str) -
         }
     }
 
-    Ok(Some(lines.into_iter().take(10).collect::<Vec<_>>().join("\n")))
+    Ok(Some(select_newest_lines(lines, MAX_HOOK_INJECT_LINES).join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_newest_lines_keeps_latest_entries_instead_of_oldest() {
+        let input: Vec<String> = (1..=15).map(|i| format!("msg-{i}")).collect();
+        let selected = select_newest_lines(input, 10);
+        assert_eq!(selected.len(), 11);
+        assert!(selected[0].contains("5 older unread message(s) skipped"));
+        assert_eq!(selected[1], "msg-6");
+        assert_eq!(selected[10], "msg-15");
+    }
 }
