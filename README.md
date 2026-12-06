@@ -29,6 +29,15 @@
 - **Minimal stack, host anywhere**: Single Rust binary (`pulsar-hub`) + SQLite WAL with zero external brokers. Start on a single local machine (`127.0.0.1`), then move the host anytime to a LAN / Tailscale box or cloud VM — clients just repoint via `pulsar init --endpoint ...`. Topics and official roles are configurable via `topics.json` without rebuilding.
 - **Limitations (terminal-first)**: Designed for terminal-based CLI agents; desktop GUI apps for each agent are not modified or supported.
 
+### Verified Runtimes (as of 2026-12-06)
+
+| Runtime | Tested Version | Push Mechanism |
+| :--- | :--- | :--- |
+| **Antigravity CLI (`agy`)** | `1.5.20` | `agy agentapi` |
+| **Claude Code (`claude`)** | `2.1.330` | `AF_UNIX` messaging socket |
+| **Codex CLI (`codex`)** | `0.172.0` | `codex queue` |
+| **Meta Muse** *(optional example)* | Gadget Link bridge | `PULSAR_EXTERNAL_PUSH_SCRIPT` |
+
 See [docs/examples.md](docs/examples.md) for concrete usage scenarios.
 
 ## Setup (Recommended: Let Your AI Agent Do It)

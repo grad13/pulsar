@@ -29,6 +29,15 @@
 - **閉域 LAN / Tailscale 前提・ホスト配置自由**: Rust 単一バイナリ（`pulsar-hub`）＋ SQLite WAL のみで外部ブローカー不要。自分の PC 1 台完結（`127.0.0.1`）から始めて、後から LAN / Tailscale の常駐機やクラウド VM へホストを移しても、クライアント側は `pulsar init --endpoint ...` で向き先を変えるだけでそのまま動きます。トピックと公式ロールは `topics.json` で再ビルドなしに変更できます。
 - **制限事項（ターミナル前提）**: 基本的にターミナル上で動作する CLI エージェントを想定しています。各エージェントのデスクトップアプリ（GUI）には手を入れていないため対象外です。
 
+### 動作確認済みランタイム（2026-12-06 時点）
+
+| ランタイム | 確認済みバージョン | Push 方式 |
+| :--- | :--- | :--- |
+| **Antigravity CLI (`agy`)** | `1.5.20` | `agy agentapi` |
+| **Claude Code (`claude`)** | `2.1.330` | `AF_UNIX` メッセージングソケット |
+| **Codex CLI (`codex`)** | `0.172.0` | `codex queue` |
+| **Meta Muse** *(外部連携の一例)* | Gadget Link ブリッジ | `PULSAR_EXTERNAL_PUSH_SCRIPT` |
+
 具体的な利用シナリオは [docs/examples.md](docs/examples.md) を参照してください。
 
 ## 導入（推奨：AI エージェントに任せる）
