@@ -20,6 +20,9 @@ fn daemon_env() -> BTreeMap<String, String> {
         "PULSAR_CONFIG",
         "PULSAR_STATE",
         "PULSAR_SEATS",
+        "PULSAR_TOPICS_FILE",
+        "PULSAR_EXTERNAL_PUSH_ROLE",
+        "PULSAR_EXTERNAL_PUSH_SCRIPT",
         "CODEX_HOME",
         "CLAUDE_CONFIG_DIR",
     ] {
@@ -190,10 +193,22 @@ pub fn cmd_daemon_install() -> Result<()> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "systemctl".to_string());
         if systemctl != "true" {
-            let _ = Command::new(&systemctl).args(["--user", "daemon-reload"]).output();
-            let _ = Command::new(&systemctl)
+            let reload = Command::new(&systemctl).args(["--user", "daemon-reload"]).output()?;
+            if !reload.status.success() {
+                eprintln!(
+                    "warning: systemctl --user daemon-reload failed: {}",
+                    String::from_utf8_lossy(&reload.stderr).trim()
+                );
+            }
+            let enable = Command::new(&systemctl)
                 .args(["--user", "enable", "--now", SYSTEMD_UNIT_NAME])
-                .output();
+                .output()?;
+            if !enable.status.success() {
+                anyhow::bail!(
+                    "systemctl --user enable --now {SYSTEMD_UNIT_NAME} failed: {}",
+                    String::from_utf8_lossy(&enable.stderr).trim()
+                );
+            }
         }
         println!("Installed {} (systemd --user push watcher)", unit.display());
     }

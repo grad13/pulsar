@@ -10,17 +10,20 @@ This document is written so an AI coding agent (Antigravity, Claude Code, Codex)
 - **Closed network** (LAN or Tailscale) connecting the host server and agent machines
 - **Supported agent runtimes**: Terminal-based CLI agents — Antigravity, Claude Code, Codex (mix and match freely). Desktop GUI apps are out of scope (not modified/supported).
 
-## 1. Build & Install Binaries
+## 1. Install Binaries (Prebuilt Release or Build from Source)
 
-From the repository root:
+Download the prebuilt archive (`pulsar-darwin-arm64.tar.gz`, `pulsar-linux-x86_64.tar.gz`, or `pulsar-linux-aarch64.tar.gz`) from [GitHub Releases](https://github.com/grad13/pulsar/releases) and extract `pulsar` (and `pulsar-hub` on the host machine) into `~/.local/bin`:
+
+```sh
+mkdir -p ~/.local/bin
+tar -xzf pulsar-<target>.tar.gz -C ~/.local/bin
+chmod +x ~/.local/bin/pulsar ~/.local/bin/pulsar-hub
+```
+
+Or build from source from the repository root:
 
 ```sh
 cargo build --release --manifest-path code/Cargo.toml -p pulsar-cli -p pulsar-hub
-```
-
-Install the CLI binary into `~/.local/bin` (ensure `~/.local/bin` is in `PATH`):
-
-```sh
 mkdir -p ~/.local/bin
 cp code/target/release/pulsar ~/.local/bin/pulsar
 chmod +x ~/.local/bin/pulsar
@@ -115,7 +118,7 @@ pulsar doctor
    # Shared / multi-worker repo (seat registration only, no default role claim)
    pulsar hook init-project --dir /path/to/shared-repo
    ```
-3. **Install the single host push watcher daemon** (macOS `launchd`):
+3. **Install the single host push watcher daemon** (macOS `launchd` / Linux `systemd --user`):
    ```sh
    pulsar daemon install
    ```

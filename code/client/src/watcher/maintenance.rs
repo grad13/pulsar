@@ -49,18 +49,23 @@ pub(super) async fn run_maintenance_tick(client: &RelayClient) -> Result<()> {
     let seats = db.list_seats()?;
     let mut live_names = HashSet::new();
     let mut live_seats = Vec::new();
+    let mut removed_names = Vec::new();
     for seat in &seats {
         if seat_is_alive(&db, seat) {
             live_names.insert(seat.name.clone());
             live_seats.push(seat.clone());
         } else {
             let _ = db.remove_seat(&seat.name);
+            removed_names.push(seat.name.clone());
         }
     }
 
     if let Ok(mut watch) = WatchStore::open_default() {
+        for dead in &removed_names {
+            let _ = watch.remove_seat_status(dead);
+        }
         let live_names_vec: Vec<String> = live_seats.iter().map(|s| s.name.clone()).collect();
-        let _ = watch.prune_stale_seat_statuses(&live_names_vec, 86400.0);
+        let _ = watch.prune_stale_seat_statuses(&live_names_vec, 3600.0);
         let now_epoch_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
