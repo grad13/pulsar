@@ -84,13 +84,42 @@ pub fn ensure_current_seat(db: &mut StateDb, agent: &str) {
     }
     if let Ok(seats) = db.list_seats() {
         if let Some(mut existing) = seats.into_iter().find(|s| s.name == agent) {
+            let mut dirty = false;
+            if existing.teams.is_empty() {
+                let inferred = env::current_dir()
+                    .map(|p| infer_topics_from_cwd(&p))
+                    .unwrap_or_default();
+                if !inferred.is_empty() {
+                    existing.teams = inferred;
+                    dirty = true;
+                }
+            }
             // Refresh updated_at so long-running sessions never expire out of local seats.
             if now_epoch() - existing.updated_at >= 3600 {
                 existing.updated_at = now_epoch();
+                dirty = true;
+            }
+            if dirty {
                 let _ = db.upsert_seat(&existing);
             }
             return;
         }
     }
     let _ = auto_register_seat(db, agent);
+}
+
+/// Ensures `topic` is recorded in the local seat's `teams` list (e.g. after claiming a role).
+pub fn ensure_seat_topic(db: &mut StateDb, agent: &str, topic: &str) {
+    if topic.is_empty() {
+        return;
+    }
+    if let Ok(seats) = db.list_seats() {
+        if let Some(mut existing) = seats.into_iter().find(|s| s.name == agent) {
+            if !existing.teams.iter().any(|t| t == topic) {
+                existing.teams.push(topic.to_string());
+                existing.updated_at = now_epoch();
+                let _ = db.upsert_seat(&existing);
+            }
+        }
+    }
 }

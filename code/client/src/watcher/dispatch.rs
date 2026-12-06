@@ -203,9 +203,15 @@ pub(super) fn seat_matches_message(
         return true;
     }
     if msg.to == "all" {
-        return seat.teams.is_empty()
+        return msg.team == "general"
             || seat.teams.iter().any(|t| t == &msg.team)
-            || role_holders.get(&msg.team).is_some_and(|h| h == &seat.name);
+            || role_holders.iter().any(|(role, holder)| {
+                holder == &seat.name
+                    && (role == &msg.team
+                        || role
+                            .strip_prefix(&msg.team)
+                            .is_some_and(|rest| rest.starts_with('-')))
+            });
     }
     if is_role_address(&msg.team, &msg.to) {
         if let Some(holder) = role_holders.get(&msg.team) {

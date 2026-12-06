@@ -18,4 +18,4 @@ pub use external_push::{
 pub use liveness::{local_holder_is_dead, seat_is_alive};
 pub use nudge::{display_agent_name, format_nudge_with_roles};
 pub use push::{diagnose_agy_push_driver, push_to_seat, PushOutcome};
-pub use registration::{auto_register_seat, ensure_current_seat};
+pub use registration::{auto_register_seat, ensure_current_seat, ensure_seat_topic};

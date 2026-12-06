@@ -52,7 +52,30 @@ fn seat_matching_respects_self_exclusion_and_roles_cache() {
         team: "frontend".into(),
         from: "backend".into(),
         to: "frontend".into(),
-        ..self_msg
+        ..self_msg.clone()
     };
     assert!(seat_matches_message(&seat, &frontend_msg, &custom_holders));
+
+    // Empty seat.teams must NOT wildcard-receive broadcasts from unrelated topics.
+    let empty_seat = SeatRecord {
+        teams: Vec::new(),
+        ..seat
+    };
+    let unrelated_broadcast = WireMessage {
+        team: "backend".into(),
+        from: "worker-b".into(),
+        to: "all".into(),
+        ..self_msg.clone()
+    };
+    assert!(!seat_matches_message(&empty_seat, &unrelated_broadcast, &holders));
+
+    let general_broadcast = WireMessage {
+        team: "general".into(),
+        ..unrelated_broadcast.clone()
+    };
+    assert!(seat_matches_message(&empty_seat, &general_broadcast, &holders));
+
+    let mut sub_holders = HashMap::new();
+    sub_holders.insert("backend-exp".to_string(), "antigravity-11111111".to_string());
+    assert!(seat_matches_message(&empty_seat, &unrelated_broadcast, &sub_holders));
 }

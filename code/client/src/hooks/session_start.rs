@@ -141,6 +141,7 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
 
     if let Some(topic) = role_subscription_topic(&role) {
         let _ = db.add_subscription(topic);
+        crate::seats::ensure_seat_topic(&mut db, &identity.agent, topic);
     }
 
     let stocked = page

@@ -77,9 +77,10 @@ async fn claim_role_inner(
         }
     };
 
-    // Subscription invariant: ensure claimed role's parent topic is subscribed
+    // Subscription invariant: ensure claimed role's parent topic is subscribed and recorded on seat
     if let Some(topic) = role_subscription_topic(&role) {
         let _ = db.add_subscription(topic);
+        crate::seats::ensure_seat_topic(&mut db, &identity.agent, topic);
     }
 
     let generation = resp.get("generation").and_then(|v| v.as_i64()).unwrap_or(0);
