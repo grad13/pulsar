@@ -82,7 +82,7 @@ pub async fn cmd_join(team: &str, sub: Option<&str>) -> Result<()> {
 pub fn cmd_leave(team: &str) -> Result<()> {
     let mut db = StateDb::open_default()?;
     db.remove_subscription(team)?;
-    println!("Left team '{team}'");
+    println!("Left topic '{team}'");
     Ok(())
 }
 

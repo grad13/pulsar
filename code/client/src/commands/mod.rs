@@ -289,10 +289,6 @@ pub fn load_role_holders_cached() -> std::collections::HashMap<String, String> {
         .unwrap_or_default()
 }
 
-pub fn format_message_line(team: &str, msg: &WireMessage) -> String {
-    format_message_line_with_roles(team, msg, &std::collections::HashMap::new())
-}
-
 pub fn format_message_line_with_roles(
     team: &str,
     msg: &WireMessage,

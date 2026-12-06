@@ -74,7 +74,7 @@ pub fn cmd_seat_list() -> Result<()> {
             seat.teams.join(",")
         };
         println!(
-            "{} kind={} alive={} teams={} target={}",
+            "{} kind={} alive={} topics={} target={}",
             seat.name, seat.kind, alive, teams, seat.target
         );
     }
