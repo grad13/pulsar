@@ -67,7 +67,9 @@ pub async fn cmd_update(check_only: bool, force: bool) -> Result<()> {
         }
     }
 
-    let mut builder = Client::builder().timeout(Duration::from_secs(60));
+    let mut builder = Client::builder()
+        .http1_only()
+        .timeout(Duration::from_secs(120));
     if let Some(proxy) = cfg.proxy.as_deref().filter(|p| !p.is_empty()) {
         builder = builder.proxy(reqwest::Proxy::all(proxy)?);
     }
@@ -113,15 +115,40 @@ pub async fn cmd_update(check_only: bool, force: bool) -> Result<()> {
     }
 
     let url = format!("{base}/cli/pulsar?target={target}");
-    let resp = http
-        .get(&url)
-        .send()
-        .await
-        .with_context(|| format!("downloading {url}"))?;
-    if !resp.status().is_success() {
-        bail!("GET {url} returned HTTP {}", resp.status());
+    let mut last_err: Option<anyhow::Error> = None;
+    let mut downloaded: Option<Vec<u8>> = None;
+    for attempt in 1..=3 {
+        match http.get(&url).send().await {
+            Ok(resp) => {
+                if !resp.status().is_success() {
+                    bail!("GET {url} returned HTTP {}", resp.status());
+                }
+                match resp.bytes().await {
+                    Ok(bytes) => {
+                        downloaded = Some(bytes.to_vec());
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(anyhow::Error::new(e).context(format!(
+                            "reading response body from {url} (attempt {attempt}/3)"
+                        )));
+                    }
+                }
+            }
+            Err(e) => {
+                last_err = Some(
+                    anyhow::Error::new(e).context(format!("downloading {url} (attempt {attempt}/3)")),
+                );
+            }
+        }
+        if attempt < 3 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
-    let bytes = resp.bytes().await?;
+    let bytes = match downloaded {
+        Some(b) => b,
+        None => return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("failed to download {url}"))),
+    };
     if !is_executable_binary(&bytes) {
         bail!("downloaded payload from {url} is not a valid executable binary");
     }

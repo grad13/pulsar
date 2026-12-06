@@ -47,9 +47,10 @@ pub fn cmd_init(
 }
 
 pub fn cmd_whoami() -> Result<()> {
-    let db = StateDb::open_default()?;
+    let mut db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
+    crate::seats::ensure_current_seat(&mut db, &identity.agent);
     println!("{}", identity.agent);
     Ok(())
 }
@@ -62,6 +63,7 @@ pub async fn cmd_join(team: &str, sub: Option<&str>) -> Result<()> {
     let mut db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
+    crate::seats::ensure_current_seat(&mut db, &identity.agent);
     let client = RelayClient::from_config(&cfg)?;
 
     let resp = client
@@ -117,9 +119,10 @@ pub async fn cmd_teams(as_json: bool) -> Result<()> {
 }
 
 pub async fn cmd_status(team_filter: Option<&str>) -> Result<()> {
-    let db = StateDb::open_default()?;
+    let mut db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
+    crate::seats::ensure_current_seat(&mut db, &identity.agent);
     let teams: Vec<String> = match team_filter {
         Some(team) => vec![team.to_string()],
         None => db.effective_monitored_teams()?,
@@ -154,9 +157,10 @@ pub async fn cmd_status(team_filter: Option<&str>) -> Result<()> {
 }
 
 pub async fn cmd_doctor() -> Result<()> {
-    let db = StateDb::open_default()?;
+    let mut db = StateDb::open_default()?;
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
+    crate::seats::ensure_current_seat(&mut db, &identity.agent);
     println!("pulsar: v{} (Rust native)", pulsar_core::VERSION);
     println!(
         "config: agent={} (effective={}) db={}",
