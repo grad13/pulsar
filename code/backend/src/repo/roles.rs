@@ -5,7 +5,7 @@ use crate::repo::messages::{decode_message_row, MAX_RESPONSE_BYTES};
 use crate::repo::teams::resolve_team;
 use anyhow::Result;
 use chrono::{Duration, Utc};
-use pulsar_core::policy::{is_official_role, is_role_address, now_utc, official_roles};
+use pulsar_core::policy::{is_official_role, now_utc, official_roles, role_subscription_topic};
 use pulsar_core::types::{ApiErrorEnvelope, WireMessage};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -81,9 +81,6 @@ fn load_stock(
     agent: Option<&str>,
     after_seq: i64,
 ) -> Result<(i64, Vec<WireMessage>, i64, bool)> {
-    let Some(team) = resolve_team(conn, role)? else {
-        return Ok((0, Vec::new(), delivered_seq.max(after_seq), false));
-    };
     let mut next_seq = delivered_seq.max(after_seq);
     let mut messages = Vec::new();
     let mut count = 0i64;
@@ -91,32 +88,42 @@ fn load_stock(
     let mut total_bytes = 2usize;
 
     let mut stmt = conn.prepare(
-        "SELECT server_seq, wire_id, server_received_at, envelope_json
-         FROM messages WHERE team_id = ?1 AND server_seq > ?2 ORDER BY server_seq ASC",
+        "SELECT t.team_name, m.server_seq, m.wire_id, m.from_agent, m.to_agent, m.sub_topic, m.body, m.created_at
+         FROM messages m
+         JOIN teams t ON t.team_id = m.team_id
+         LEFT JOIN role_topic_cursors c ON c.role_name = ?1 AND c.team_id = m.team_id
+         WHERE m.to_agent = ?1 AND m.server_seq > COALESCE(c.delivered_seq, 0)
+         ORDER BY m.server_received_at ASC, m.server_seq ASC",
     )?;
-    let rows = stmt.query_map(params![team.team_id, delivered_seq], |row| {
+    let rows = stmt.query_map(params![role], |row| {
         Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
+            row.get::<_, String>(0)?,
+            (
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+            ),
         ))
     })?;
 
     for row in rows {
-        let (seq, wire_id, received_at, envelope_json) = row?;
-        let Some(message) = decode_message_row(role, seq, &wire_id, &received_at, &envelope_json)
-        else {
-            continue;
-        };
-        if !is_role_address(role, &message.to) {
+        let (team_name, raw) = row?;
+        let seq = raw.0;
+        let message = decode_message_row(&team_name, raw);
+        let canonical_to = message.to.strip_prefix("role:").unwrap_or(&message.to);
+        if canonical_to != role {
             continue;
         }
         count += 1;
         let Some(claimer) = agent else {
             continue;
         };
-        if has_more || seq <= next_seq || message.from == claimer {
+        let is_primary_topic = role_subscription_topic(role) == Some(team_name.as_str());
+        if has_more || (is_primary_topic && seq <= after_seq) || message.from == claimer {
             continue;
         }
         if messages.len() >= MAX_STOCK_MESSAGES {
@@ -129,7 +136,9 @@ fn load_stock(
             continue;
         }
         total_bytes += encoded_len;
-        next_seq = message.seq;
+        if is_primary_topic {
+            next_seq = next_seq.max(message.seq);
+        }
         messages.push(message);
     }
 
@@ -144,11 +153,9 @@ pub fn list_roles(conn: &Connection) -> Result<Vec<Value>> {
         let (stock_count, _, _, _) = load_stock(conn, role, lease.delivered_seq, None, 0)?;
         roles.push(lease_json(&lease, true, stock_count));
     }
-    let mut stmt = conn.prepare(
-        "SELECT role_name FROM roles WHERE holder_agent != '' AND expires_at > ?1 ORDER BY role_name ASC",
-    )?;
+    let mut stmt = conn.prepare("SELECT role_name FROM roles ORDER BY role_name ASC")?;
     let custom_names: Vec<String> = stmt
-        .query_map(params![now], |r| r.get(0))?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for name in custom_names {
         if is_official_role(&name) {
@@ -156,7 +163,9 @@ pub fn list_roles(conn: &Connection) -> Result<Vec<Value>> {
         }
         let lease = load_lease(conn, &name, &now)?;
         let (stock_count, _, _, _) = load_stock(conn, &name, lease.delivered_seq, None, 0)?;
-        roles.push(lease_json(&lease, false, stock_count));
+        if lease.active || stock_count > 0 {
+            roles.push(lease_json(&lease, false, stock_count));
+        }
     }
     Ok(roles)
 }
@@ -287,6 +296,7 @@ pub fn ack_role(
     agent: &str,
     fence: Option<i64>,
     seq: i64,
+    team_opt: Option<&str>,
 ) -> Result<(u16, Value)> {
     let tx = db
         .conn
@@ -297,12 +307,37 @@ pub fn ack_role(
         tx.rollback()?;
         return Ok(err);
     }
-    let current_seq = resolve_team(&tx, role)?.map(|t| t.current_seq).unwrap_or(0);
-    let delivered_seq = lease.delivered_seq.max(seq.min(current_seq));
-    tx.execute(
-        "UPDATE roles SET delivered_seq = ?1, updated_at = ?2 WHERE role_name = ?3",
-        params![delivered_seq, now, role],
-    )?;
+    let default_topic = role_subscription_topic(role).unwrap_or(role);
+    let target_topic = team_opt.unwrap_or(default_topic);
+    let mut delivered_seq = lease.delivered_seq;
+    if let Some(team) = resolve_team(&tx, target_topic)? {
+        let prev: i64 = tx
+            .query_row(
+                "SELECT delivered_seq FROM role_topic_cursors WHERE role_name = ?1 AND team_id = ?2",
+                params![role, team.team_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let next = prev.max(seq.min(team.current_seq));
+        tx.execute(
+            "INSERT INTO role_topic_cursors (role_name, team_id, delivered_seq, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(role_name, team_id) DO UPDATE SET
+                delivered_seq = MAX(role_topic_cursors.delivered_seq, excluded.delivered_seq),
+                updated_at = excluded.updated_at",
+            params![role, team.team_id, next, now],
+        )?;
+        if target_topic == default_topic {
+            delivered_seq = lease.delivered_seq.max(next);
+            tx.execute(
+                "UPDATE roles SET delivered_seq = ?1, updated_at = ?2 WHERE role_name = ?3",
+                params![delivered_seq, now, role],
+            )?;
+        } else {
+            delivered_seq = next;
+        }
+    }
     tx.commit()?;
     Ok((200, json!({ "role": role, "delivered_seq": delivered_seq })))
 }

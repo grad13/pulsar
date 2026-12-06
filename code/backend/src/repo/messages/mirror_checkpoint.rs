@@ -16,7 +16,7 @@ pub struct MirrorItem {
 
 pub fn pending_mirror_messages(conn: &Connection, limit: usize) -> Result<Vec<MirrorItem>> {
     let mut stmt = conn.prepare(
-        "SELECT t.team_id, t.team_name, m.server_seq, m.wire_id, m.server_received_at, m.envelope_json
+        "SELECT t.team_id, t.team_name, m.server_seq, m.wire_id, m.from_agent, m.to_agent, m.sub_topic, m.body, m.created_at
          FROM messages m
          JOIN teams t ON t.team_id = m.team_id
          LEFT JOIN mirror_state ms ON ms.team_id = m.team_id
@@ -29,10 +29,16 @@ pub fn pending_mirror_messages(conn: &Connection, limit: usize) -> Result<Vec<Mi
             let team_id: String = row.get(0)?;
             let team: String = row.get(1)?;
             let seq: i64 = row.get(2)?;
-            let wire_id: String = row.get(3)?;
-            let received_at: String = row.get(4)?;
-            let envelope_json: String = row.get(5)?;
-            let msg = decode_message_row(&team, seq, &wire_id, &received_at, &envelope_json);
+            let raw = (
+                seq,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+            );
+            let msg = Some(decode_message_row(&team, raw));
             Ok(MirrorItem {
                 team_id,
                 team,

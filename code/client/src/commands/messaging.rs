@@ -102,14 +102,11 @@ pub async fn cmd_send(
     match client.post_json("/v2/send", &payload_json).await {
         Ok(resp) => {
             let msg_id = resp.get("server_seq").and_then(|v| v.as_i64()).unwrap_or(0);
-            println!("Sent to {team} -> {recipient} (msg={msg_id})");
+            println!("{}", super::format_send_receipt(team, recipient, msg_id));
             if recipient == "all" && team != "hello" && team != "general" {
                 eprintln!(
                     "note: broadcast to 'all' on '{team}'; if targeting a specific role/worker, prefer `pulsar send <role> \"...\"` to avoid waking unrelated sessions."
                 );
-            }
-            if tool_actor.is_none() && msg_id > 0 {
-                super::unread::ack_held_roles_for_topics(&client, &payload.from, &[(team.to_string(), ServerSeq(msg_id))]).await;
             }
         }
         Err(e) => {

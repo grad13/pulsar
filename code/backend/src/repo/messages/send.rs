@@ -1,7 +1,7 @@
 //! `send_message`: validation, envelope encoding, and idempotent insertion.
 
 use super::{error_reply, MAX_BLOB_BYTES};
-use crate::db::{b64_encode, HubDb};
+use crate::db::HubDb;
 use crate::repo::teams::{
     ensure_team_in_tx, posting_subtopic_error, recipient_known, record_message_activity,
     resolve_team, stale_seat_recipient_error, touch_presence, TeamRow,
@@ -9,8 +9,8 @@ use crate::repo::teams::{
 use anyhow::Result;
 use pulsar_core::identity::is_tool_identity;
 use pulsar_core::policy::{
-    is_disabled_topic, is_role_address, legacy_team_replacement, now_utc, sanitize_label,
-    valid_name, valid_subtopic, PROTOCOL_V2,
+    canonical_role_recipient, is_disabled_topic, is_role_address, legacy_team_replacement, now_utc,
+    sanitize_label, valid_name, valid_subtopic, PROTOCOL_V2,
 };
 use pulsar_core::types::WireMessage;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -65,8 +65,8 @@ impl Outgoing {
     /// Request-shape checks, in the order clients observe them.
     fn validation_error(&self) -> Option<(u16, Value)> {
         let team_name = &self.team_name;
-        if self.to_agent.starts_with("role:") && !self.role_recipient {
-            return Some(error_reply(400, "role-team-mismatch", "Role recipient must match an allowed team"));
+        if self.to_agent.starts_with("role:") && canonical_role_recipient(&self.to_agent).is_none() {
+            return Some(error_reply(400, "role-team-mismatch", "Role recipient must be a valid role name"));
         }
         if is_disabled_topic(team_name) {
             return Some(error_reply(
@@ -129,8 +129,11 @@ fn delivery_policy_error(conn: &Connection, outgoing: &Outgoing) -> Result<Optio
             return Ok(Some((status, serde_json::to_value(envelope)?)));
         }
     }
-    if !outgoing.role_recipient && !recipient_known(conn, &outgoing.to_agent, &outgoing.from_agent)? {
-        let hint = " (use a configured role, an active custom role, 'all', or pass --force)";
+    if !outgoing.role_recipient
+        && canonical_role_recipient(&outgoing.to_agent).is_none()
+        && !recipient_known(conn, &outgoing.to_agent, &outgoing.from_agent)?
+    {
+        let hint = " (use a valid role, an online agent, 'all', or pass --force)";
         return Ok(Some(error_reply(
             400,
             "unknown-recipient",
@@ -145,33 +148,6 @@ fn delivery_policy_error(conn: &Connection, outgoing: &Outgoing) -> Result<Optio
         }
     }
     Ok(None)
-}
-
-/// Encodes the plaintext envelope; `None` when the projection exceeds `MAX_BLOB_BYTES`.
-fn encode_envelope(outgoing: &Outgoing, at: &str) -> Result<Option<String>> {
-    let mut projection = json!({
-        "body": outgoing.body,
-        "created_at": at,
-        "from_agent": outgoing.from_agent,
-        "to_agent": outgoing.to_agent,
-    });
-    if !outgoing.sub_topic.is_empty() {
-        projection
-            .as_object_mut()
-            .unwrap()
-            .insert("sub_topic".into(), Value::String(outgoing.sub_topic.clone()));
-    }
-    let encoded_projection = serde_json::to_vec(&projection)?;
-    if encoded_projection.len() > MAX_BLOB_BYTES {
-        return Ok(None);
-    }
-    let envelope = json!({
-        "v": 1,
-        "cipher": "none",
-        "key_id": Value::Null,
-        "blob": b64_encode(&encoded_projection),
-    });
-    Ok(Some(serde_json::to_string(&envelope)?))
 }
 
 pub fn send_message(db: &mut HubDb, req: SendRequest) -> Result<SendOutcome> {
@@ -199,14 +175,14 @@ pub fn send_message(db: &mut HubDb, req: SendRequest) -> Result<SendOutcome> {
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .unwrap_or_else(now_utc);
-    let Some(envelope_json) = encode_envelope(&outgoing, &at)? else {
+    if outgoing.body.len() > MAX_BLOB_BYTES {
         return Ok(rejected(error_reply(
             413,
             "payload-too-large",
             "Message body exceeds max_blob_bytes",
         )));
-    };
-    store_message(db, outgoing, &wire_id, &at, &envelope_json, req.create_if_missing)
+    }
+    store_message(db, outgoing, &wire_id, &at, req.create_if_missing)
 }
 
 fn receipt(
@@ -236,7 +212,6 @@ fn store_message(
     outgoing: Outgoing,
     wire_id: &str,
     at: &str,
-    envelope_json: &str,
     create_if_missing: bool,
 ) -> Result<SendOutcome> {
     let instance_id = db.server_instance_id.clone();
@@ -270,11 +245,33 @@ fn store_message(
     }
 
     let next_seq = team.current_seq + 1;
+    let canonical_to = outgoing
+        .to_agent
+        .strip_prefix("role:")
+        .unwrap_or(&outgoing.to_agent);
+    let sub_opt = (!outgoing.sub_topic.is_empty()).then_some(outgoing.sub_topic.as_str());
     tx.execute(
-        "INSERT INTO messages (team_id, server_seq, wire_id, server_received_at, envelope_json)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![team.team_id, next_seq, wire_id, at, envelope_json],
+        "INSERT INTO messages
+            (team_id, server_seq, wire_id, from_agent, to_agent, sub_topic, body, created_at, server_received_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            team.team_id,
+            next_seq,
+            wire_id,
+            outgoing.from_agent,
+            canonical_to,
+            sub_opt,
+            outgoing.body,
+            at,
+            at
+        ],
     )?;
+    if let Some(role_name) = canonical_role_recipient(&outgoing.to_agent) {
+        tx.execute(
+            "INSERT OR IGNORE INTO roles (role_name, updated_at) VALUES (?1, ?2)",
+            params![role_name, at],
+        )?;
+    }
     tx.execute(
         "UPDATE teams SET current_seq = ?1 WHERE team_id = ?2",
         params![next_seq, team.team_id],

@@ -11,8 +11,43 @@ use pulsar_core::policy::{
     expand_role_name, role_claim_guidance, role_subscription_topic, validate_role_name,
 };
 use pulsar_core::state_db::StateDb;
+use pulsar_core::types::{CursorBucket, ServerSeq};
+use pulsar_core::watch_store::WatchStore;
 use serde_json::json;
 use std::env;
+
+/// Seeds `TakeCursors` for a brand-new seat from `WatchStore`'s `notify_cursors` so
+/// subsequent `PreInvocation` hooks and cred-recovery replay only deliver messages that
+/// arrived after this session started (never replaying ancient history).
+fn seed_take_cursors_from_watch(db: &mut StateDb, watch: &WatchStore, agent: &str) {
+    let instance_id = match watch.latest_cursor_instance() {
+        Ok(Some(id)) => id,
+        _ => match db.current_instance_id() {
+            Ok(Some(id)) if !id.is_empty() => id,
+            _ => return,
+        },
+    };
+    let Ok(teams) = db.effective_monitored_teams() else {
+        return;
+    };
+    let Ok(cursors) = watch.load_cursors(&instance_id, &teams) else {
+        return;
+    };
+    let _ = db.set_current_instance(&instance_id);
+    for (team, seq) in cursors {
+        if seq.0 <= 0 {
+            continue;
+        }
+        for bucket in [CursorBucket::TakeCursors, CursorBucket::Cursors] {
+            let existing = db
+                .get_hub_cursor(&instance_id, bucket, &team, agent)
+                .unwrap_or(ServerSeq(0));
+            if existing.0 == 0 {
+                let _ = db.set_hub_cursor(&instance_id, bucket, &team, agent, seq);
+            }
+        }
+    }
+}
 
 /// Project-scoped SessionStart hook (`pulsar hook session-start --role <role>`).
 pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
@@ -62,12 +97,18 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
     };
 
     let mut db = StateDb::open_default()?;
+    if let Some(ref conversation_id) = conv_id {
+        let _ = crate::seats::resolve_agy_session_from_ls(&mut db, conversation_id);
+    }
     let Ok(cfg) = require_config(&db) else {
         emit("");
         return Ok(());
     };
     let identity = resolve_effective_identity(&cfg.agent, claude_sid.as_deref().unwrap_or(""));
     let _ = auto_register_seat(&mut db, &identity.agent);
+    if let Ok(watch) = WatchStore::open_default() {
+        seed_take_cursors_from_watch(&mut db, &watch, &identity.agent);
+    }
 
     let env_role = env::var("PULSAR_ROLE").ok();
     let effective_role_opt = env_role
@@ -139,9 +180,16 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
         return Ok(());
     };
 
+    let gen = page.get("generation").and_then(|v| v.as_i64()).unwrap_or(1);
+    if let Ok(mut watch) = WatchStore::open_default() {
+        let _ = watch.upsert_role_holder(&role, &identity.agent, gen, true);
+    }
     if let Some(topic) = role_subscription_topic(&role) {
         let _ = db.add_subscription(topic);
         crate::seats::ensure_seat_topic(&mut db, &identity.agent, topic);
+        if let Ok(watch) = WatchStore::open_default() {
+            seed_take_cursors_from_watch(&mut db, &watch, &identity.agent);
+        }
     }
 
     let stocked = page
@@ -169,4 +217,61 @@ pub async fn cmd_hook_session_start(role_opt: Option<&str>) -> Result<()> {
     }
     emit(&lines.join("\n"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn test_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pulsar-session-start-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn ls_endpoints_roundtrip_and_remove() {
+        let dir = test_temp_dir("ls-ep");
+        let mut db = StateDb::open(dir.join("pulsar.sqlite")).unwrap();
+        db.save_agy_ls_endpoint("localhost:50000", Some("tok-a")).unwrap();
+        let list = db.list_agy_ls_endpoints().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].ls_address, "localhost:50000");
+        assert_eq!(list[0].csrf_token.as_deref(), Some("tok-a"));
+        db.remove_agy_ls_endpoint(&list[0].ls_address).unwrap();
+        assert!(db.list_agy_ls_endpoints().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_take_cursors_initializes_zero_cursors_without_overwriting_existing() {
+        let dir = test_temp_dir("seed");
+        let mut db = StateDb::open(dir.join("pulsar.sqlite")).unwrap();
+        db.add_subscription("pulsar").unwrap();
+        db.add_subscription("general").unwrap();
+        db.set_current_instance("inst-1").unwrap();
+        db.set_hub_cursor("inst-1", CursorBucket::TakeCursors, "general", "agy-1", ServerSeq(5))
+            .unwrap();
+
+        let mut watch = WatchStore::open(dir.join("watch.sqlite")).unwrap();
+        watch.save_cursor("inst-1", "pulsar", ServerSeq(277)).unwrap();
+        watch.save_cursor("inst-1", "general", ServerSeq(40)).unwrap();
+
+        seed_take_cursors_from_watch(&mut db, &watch, "agy-1");
+
+        assert_eq!(
+            db.get_hub_cursor("inst-1", CursorBucket::TakeCursors, "pulsar", "agy-1").unwrap(),
+            ServerSeq(277)
+        );
+        assert_eq!(
+            db.get_hub_cursor("inst-1", CursorBucket::TakeCursors, "general", "agy-1").unwrap(),
+            ServerSeq(5)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

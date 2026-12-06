@@ -154,7 +154,18 @@ pub fn is_role_address(team: &str, recipient: &str) -> bool {
     is_official_role(team) && (recipient == team || recipient == format!("role:{team}"))
 }
 
-/// Returns the team topic a role should automatically subscribe to (including `<official>-*` sub-roles).
+/// Strips optional `role:` prefix and returns the role slug when it is a valid non-seat role.
+pub fn canonical_role_recipient(recipient: &str) -> Option<&str> {
+    let raw = recipient.strip_prefix("role:").unwrap_or(recipient);
+    let is_seat = raw.starts_with("antigravity-")
+        || raw.starts_with("claude-")
+        || raw.starts_with("codex-");
+    (!is_seat && is_valid_role(raw)).then_some(raw)
+}
+
+/// Returns the default topic a role subscribes to and receives 1-arg sends on:
+/// official role -> `<role>`, sub-role `<official>-*` -> `<official>`, `prover*` -> `prover`,
+/// any custom role (e.g. `plutino`) -> `general`.
 pub fn role_subscription_topic(role: &str) -> Option<&'static str> {
     if let Some(official) = topic_catalog().official_roles.iter().find(|r| r.as_str() == role) {
         return Some(official.as_str());
@@ -162,13 +173,12 @@ pub fn role_subscription_topic(role: &str) -> Option<&'static str> {
     if role == "prover" || role.starts_with("prover-") {
         return Some("prover");
     }
-    topic_catalog()
-        .official_roles
-        .iter()
-        .map(String::as_str)
-        .find(|official| {
-            role.starts_with(official) && role.as_bytes().get(official.len()) == Some(&b'-')
-        })
+    if let Some(parent) = topic_catalog().official_roles.iter().map(String::as_str).find(|official| {
+        role.starts_with(official) && role.as_bytes().get(official.len()) == Some(&b'-')
+    }) {
+        return Some(parent);
+    }
+    canonical_role_recipient(role).map(|_| "general")
 }
 
 pub fn role_claim_guidance(role: &str) -> &'static str {
@@ -336,63 +346,5 @@ pub fn uuid_v7() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_roles_and_normalizes_official_case() {
-        let role = &official_roles()[0];
-        assert_eq!(validate_role_name(&role.to_ascii_uppercase()).unwrap(), *role);
-        assert_eq!(validate_role_name(role).unwrap(), *role);
-        assert_eq!(validate_role_name("prover-abc123").unwrap(), "prover-abc123");
-        assert!(validate_role_name("all").is_err());
-        assert!(validate_role_name("general").is_err());
-        assert!(validate_role_name("BadRole").is_err());
-    }
-
-    #[test]
-    fn expands_prover_role() {
-        assert_eq!(
-            expand_role_name("prover", "antigravity-25734b7d"),
-            "prover-25734b7d"
-        );
-        assert_eq!(expand_role_name("ops", "antigravity-25734b7d"), "ops");
-    }
-
-    #[test]
-    fn validates_teams_and_legacy_rejection() {
-        let topic = &allowed_teams()[0];
-        let versioned = &topic_catalog().versioned_topics[0];
-        assert!(validate_team(topic).is_ok());
-        assert_eq!(validate_team("nonexistent-xyz").unwrap_err().code, "invalid-team");
-        assert_eq!(
-            validate_team(&format!("{versioned}-v1-1")).unwrap_err().code,
-            "legacy-team-deprecated"
-        );
-    }
-
-    #[test]
-    fn validates_subtopics_and_semver() {
-        assert_eq!(parse_semver_subtopic("v1.2.34"), Some((1, 2, 34)));
-        assert_eq!(parse_semver_subtopic("v1.2"), None);
-        let versioned = &topic_catalog().versioned_topics[0];
-        assert!(subtopic_format_error(versioned, "v0.3.17").is_none());
-        assert!(subtopic_format_error(versioned, "bad").is_some());
-        assert!(subtopic_format_error("experiment", "exp:45").is_none());
-        assert!(subtopic_format_error("experiment", "45").is_some());
-        assert!(validate_subtopic_syntax("-bad").is_err());
-        assert!(validate_subtopic_syntax("a/b").is_err());
-    }
-
-    #[test]
-    fn uuid_v7_format() {
-        let id = uuid_v7();
-        assert_eq!(id.len(), 36);
-        assert_eq!(&id[14..15], "7");
-        let role = &official_roles()[0];
-        assert_eq!(role_subscription_topic(role), Some(role.as_str()));
-        assert_eq!(role_subscription_topic(&format!("{role}-exp")), Some(role.as_str()));
-        assert_eq!(role_subscription_topic("prover-abc"), Some("prover"));
-        assert_eq!(role_subscription_topic("fix-foo"), None);
-    }
-}
+#[path = "policy/tests.rs"]
+mod tests;

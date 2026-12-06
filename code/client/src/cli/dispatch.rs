@@ -156,6 +156,7 @@ pub(crate) async fn run(cli: Cli) -> Result<()> {
                 hooks::cmd_hook_init_project(role.as_deref(), &dir)
             }
             HookCommands::Agy { event } => hooks::cmd_hook_agy(&event),
+            HookCommands::AgySidecar => hooks::cmd_hook_agy_sidecar(),
             HookCommands::Claude => hooks::cmd_hook_claude().await,
             HookCommands::SessionStart { role } => {
                 hooks::cmd_hook_session_start(role.as_deref()).await

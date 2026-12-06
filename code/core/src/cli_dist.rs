@@ -76,18 +76,10 @@ def load_db_config():
         return [], ""
     try:
         conn = sqlite3.connect(db_path)
-        row = conn.execute("SELECT endpoint, fallback_endpoints, proxy FROM config LIMIT 1").fetchone()
+        bases = [r[0].strip() for r in conn.execute("SELECT url FROM endpoints ORDER BY priority ASC").fetchall() if r[0]]
+        row = conn.execute("SELECT proxy FROM client_config WHERE id = 1").fetchone()
         conn.close()
-        if not row:
-            return [], ""
-        bases = []
-        if row[0]:
-            bases.append(row[0].strip())
-        if row[1]:
-            for item in str(row[1]).split(","):
-                if item.strip():
-                    bases.append(item.strip())
-        return bases, (row[2] or "").strip()
+        return bases, ((row[0] or "").strip() if row else "")
     except Exception:
         return [], ""
 

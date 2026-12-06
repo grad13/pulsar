@@ -170,6 +170,8 @@ pub(crate) enum HookCommands {
         #[arg(long, default_value = "pre")]
         event: String,
     },
+    /// Antigravity startup sidecar entry point (records LS credentials before Turn 1)
+    AgySidecar,
     /// Claude Code native hook entry point (reads the hook event from stdin)
     Claude,
     /// Project-scoped SessionStart hook entry point

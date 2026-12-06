@@ -30,6 +30,17 @@ pub fn cmd_hook_install() -> Result<()> {
     );
     atomic_write_json(&agy_path, &agy_data)?;
 
+    // 1b. Antigravity startup sidecar (~/.gemini/config/sidecars/pulsar-arm/sidecar.json)
+    let sidecar_path = expand_tilde("~/.gemini/config/sidecars/pulsar-arm/sidecar.json");
+    let sidecar_data = json!({
+        "command": binary,
+        "args": ["hook", "agy-sidecar"],
+        "restart_policy": "never",
+        "display_name": "Pulsar Live Push Arm",
+        "description": "Registers Antigravity LS credentials on startup so Pulsar live push works immediately without tool calls."
+    });
+    atomic_write_json(&sidecar_path, &sidecar_data)?;
+
     // 2. Claude Code hooks (<CLAUDE_CONFIG_DIR>/settings.json)
     let claude_path = resolve_claude_config_dir().join("settings.json");
     let mut claude_data: Value = std::fs::read_to_string(&claude_path)
@@ -59,8 +70,9 @@ pub fn cmd_hook_install() -> Result<()> {
     atomic_write_json(&claude_path, &claude_data)?;
 
     println!(
-        "Installed Pulsar hooks:\n  Antigravity: {}\n  Claude Code: {}",
+        "Installed Pulsar hooks:\n  Antigravity: {}\n  AGY sidecar: {}\n  Claude Code: {}",
         agy_path.display(),
+        sidecar_path.display(),
         claude_path.display()
     );
     Ok(())

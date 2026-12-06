@@ -10,6 +10,21 @@ use pulsar_core::state_db::StateDb;
 use serde_json::json;
 use std::env;
 
+/// Antigravity startup sidecar (`pulsar hook agy-sidecar`): records the LS address & CSRF token
+/// before any conversation turn begins so live push is armed with zero LLM tool calls.
+pub fn cmd_hook_agy_sidecar() -> Result<()> {
+    if let Ok(ls_addr) = env::var("ANTIGRAVITY_LS_ADDRESS") {
+        let trimmed = ls_addr.trim();
+        if !trimmed.is_empty() {
+            if let Ok(mut db) = StateDb::open_default() {
+                let csrf = env::var("ANTIGRAVITY_CSRF_TOKEN").ok();
+                let _ = db.save_agy_ls_endpoint(trimmed, csrf.as_deref());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Antigravity native hook (`pulsar hook agy --event pre|post`): outputs JSON with `injectSteps`.
 pub fn cmd_hook_agy(event: &str) -> Result<()> {
     let payload = read_stdin_json();

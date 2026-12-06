@@ -50,7 +50,6 @@ impl fmt::Display for SeatKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CursorBucket {
     Cursors,
-    DirectCursors,
     TakeCursors,
 }
 
@@ -58,7 +57,6 @@ impl CursorBucket {
     pub fn as_str(&self) -> &'static str {
         match self {
             CursorBucket::Cursors => "cursors",
-            CursorBucket::DirectCursors => "direct_cursors",
             CursorBucket::TakeCursors => "take_cursors",
         }
     }

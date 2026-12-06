@@ -56,4 +56,38 @@ impl StateDb {
             .optional()
             .map_err(Into::into)
     }
+
+    pub fn save_agy_ls_endpoint(&mut self, ls_address: &str, csrf_token: Option<&str>) -> Result<()> {
+        if ls_address.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO agy_ls_endpoints (ls_address, csrf_token, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(ls_address) DO UPDATE SET
+                csrf_token = excluded.csrf_token,
+                updated_at = excluded.updated_at",
+            params![ls_address, csrf_token, now_epoch()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_agy_ls_endpoints(&self) -> Result<Vec<AgySessionCreds>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ls_address, ls_address, csrf_token, updated_at FROM agy_ls_endpoints
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], creds_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn remove_agy_ls_endpoint(&mut self, ls_address: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM agy_ls_endpoints WHERE ls_address = ?1", params![ls_address])?;
+        Ok(())
+    }
 }

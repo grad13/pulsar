@@ -1,6 +1,6 @@
 //! Cursor-based poll and filtered history reads.
 
-use super::codec::{decode_message_row, read_message_row};
+use super::codec::{decode_message_row, read_message_row, MESSAGE_SELECT_COLS};
 use super::{error_reply, MAX_RESPONSE_BYTES};
 use crate::db::HubDb;
 use crate::repo::teams::{resolve_team, TeamRow};
@@ -106,10 +106,10 @@ fn poll_team(
         return Ok(empty_page(&team, after));
     }
 
-    let mut stmt = db.conn.prepare(
-        "SELECT server_seq, wire_id, server_received_at, envelope_json
-         FROM messages WHERE team_id = ?1 AND server_seq > ?2 ORDER BY server_seq ASC LIMIT ?3",
-    )?;
+    let sql = format!(
+        "SELECT {MESSAGE_SELECT_COLS} FROM messages WHERE team_id = ?1 AND server_seq > ?2 ORDER BY server_seq ASC LIMIT ?3"
+    );
+    let mut stmt = db.conn.prepare(&sql)?;
     let rows = stmt.query_map(
         params![team.team_id, after, (window.scan_limit + 1) as i64],
         read_message_row,
@@ -127,19 +127,19 @@ fn poll_team(
             break;
         }
         scanned += 1;
-        let (row_seq, wire_id, received_at, envelope_json) = row?;
-        if let Some(message) = decode_message_row(team_name, row_seq, &wire_id, &received_at, &envelope_json) {
-            if window.accepts(&message) {
-                let message_bytes = message.body.len() + MESSAGE_OVERHEAD_BYTES;
-                if messages.len() >= window.limit
-                    || (*total_bytes > 0 && *total_bytes + message_bytes > MAX_RESPONSE_BYTES)
-                {
-                    hit_limit = true;
-                    break;
-                }
-                *total_bytes += message_bytes;
-                messages.push(message);
+        let raw = row?;
+        let row_seq = raw.0;
+        let message = decode_message_row(team_name, raw);
+        if window.accepts(&message) {
+            let message_bytes = message.body.len() + MESSAGE_OVERHEAD_BYTES;
+            if messages.len() >= window.limit
+                || (*total_bytes > 0 && *total_bytes + message_bytes > MAX_RESPONSE_BYTES)
+            {
+                hit_limit = true;
+                break;
             }
+            *total_bytes += message_bytes;
+            messages.push(message);
         }
         last_scanned = row_seq;
     }
@@ -211,19 +211,16 @@ pub fn history_messages(
         from_agent,
         query_lower: query_text.to_lowercase(),
     };
-    let mut stmt = db.conn.prepare(
-        "SELECT server_seq, wire_id, server_received_at, envelope_json
-         FROM messages WHERE team_id = ?1 ORDER BY server_seq DESC LIMIT ?2",
-    )?;
+    let sql = format!(
+        "SELECT {MESSAGE_SELECT_COLS} FROM messages WHERE team_id = ?1 ORDER BY server_seq DESC LIMIT ?2"
+    );
+    let mut stmt = db.conn.prepare(&sql)?;
     let rows = stmt.query_map(params![team.team_id, MAX_HISTORY_SCAN], read_message_row)?;
     let mut messages = Vec::new();
     let mut total_bytes = 0usize;
 
     for row in rows {
-        let (seq, wire_id, received_at, envelope_json) = row?;
-        let Some(message) = decode_message_row(team_name, seq, &wire_id, &received_at, &envelope_json) else {
-            continue;
-        };
+        let message = decode_message_row(team_name, row?);
         if !filter.accepts(&message) {
             continue;
         }

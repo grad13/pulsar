@@ -124,6 +124,11 @@ pub(super) async fn post_roles_ack(
         .and_then(Value::as_i64)
         .filter(|&n| n >= 0)
         .ok_or_else(|| ApiErr::bad("invalid-seq", "seq must be a non-negative integer"))?;
-    let (code, body) = ack_role(&mut state.db.lock().unwrap(), role, agent, parse_fence(obj), seq)?;
+    let team = obj
+        .get("team")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (code, body) = ack_role(&mut state.db.lock().unwrap(), role, agent, parse_fence(obj), seq, team)?;
     lease_reply(&state, code, body)
 }

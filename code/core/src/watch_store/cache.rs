@@ -6,7 +6,7 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
-const INBOX_CACHE_LIMIT: i64 = 500;
+const INBOX_CACHE_PER_TOPIC_LIMIT: i64 = 100;
 pub const ROLES_CACHE_TTL_SECS: f64 = 60.0;
 
 /// Messages grouped by team, as returned by [`WatchStore::fast_cache_poll`].
@@ -34,8 +34,14 @@ impl WatchStore {
             ],
         )?;
         self.conn.execute(
-            "DELETE FROM inbox_cache WHERE rowid NOT IN (SELECT rowid FROM inbox_cache ORDER BY cached_at DESC LIMIT ?1)",
-            params![INBOX_CACHE_LIMIT],
+            "DELETE FROM inbox_cache
+             WHERE server_instance_id = ?1 AND team = ?2
+               AND rowid NOT IN (
+                   SELECT rowid FROM inbox_cache
+                   WHERE server_instance_id = ?1 AND team = ?2
+                   ORDER BY seq DESC LIMIT ?3
+               )",
+            params![server_instance_id, team, INBOX_CACHE_PER_TOPIC_LIMIT],
         )?;
         Ok(())
     }
@@ -43,6 +49,7 @@ impl WatchStore {
     pub fn cache_roles(&mut self, roles: &[RoleRecord]) -> Result<()> {
         let now = now_epoch_f64();
         let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM roles_cache", [])?;
         for role in roles {
             tx.execute(
                 "INSERT OR REPLACE INTO roles_cache (role, holder, generation, delivered_seq, active, updated_at)
@@ -58,6 +65,28 @@ impl WatchStore {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Immediately updates a single role entry in `roles_cache` (eliminates 30s blind window).
+    pub fn upsert_role_holder(
+        &mut self,
+        role: &str,
+        holder: &str,
+        generation: i64,
+        active: bool,
+    ) -> Result<()> {
+        let now = now_epoch_f64();
+        self.conn.execute(
+            "INSERT INTO roles_cache (role, holder, generation, delivered_seq, active, updated_at)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5)
+             ON CONFLICT(role) DO UPDATE SET
+                holder = excluded.holder,
+                generation = excluded.generation,
+                active = excluded.active,
+                updated_at = excluded.updated_at",
+            params![role, holder, generation, i64::from(active), now],
+        )?;
         Ok(())
     }
 
@@ -150,7 +179,7 @@ impl WatchStore {
     }
 
     /// Server instance id of the most recently updated notify cursor, if any.
-    fn latest_cursor_instance(&self) -> Result<Option<String>> {
+    pub fn latest_cursor_instance(&self) -> Result<Option<String>> {
         let instance: Option<String> = self
             .conn
             .query_row(

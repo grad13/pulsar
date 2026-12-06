@@ -195,17 +195,10 @@ pub async fn cmd_doctor() -> Result<()> {
                 let holder = entry.get("holder").and_then(|v| v.as_str()).unwrap_or("");
                 let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
                 if active && holder == identity.agent {
-                    let expected_team = if pulsar_core::policy::is_official_role(role) {
-                        Some(role)
-                    } else if role == "prover" || role.starts_with("prover-") {
-                        Some("prover")
-                    } else {
-                        None
-                    };
-                    if let Some(team_name) = expected_team {
-                        if !subscribed.contains(team_name) {
+                    if let Some(topic_name) = pulsar_core::policy::role_subscription_topic(role) {
+                        if !subscribed.contains(topic_name) {
                             println!(
-                                "WARNING: holds role:{role} but team '{team_name}' is not in subscriptions"
+                                "WARNING: holds role:{role} but topic '{topic_name}' is not in subscriptions"
                             );
                         }
                     }

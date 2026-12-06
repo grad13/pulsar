@@ -126,7 +126,7 @@ pub fn print_action_required_unread(label: &str, msgs: &[WireMessage]) {
     println!("{}", format_action_required_unread(label, msgs, &holders));
 }
 
-/// Acknowledges held roles on matching topics after explicit `inbox` read or `send` reply.
+/// Acknowledges held roles on matching topics after explicit `inbox` read.
 pub async fn ack_held_roles_for_topics(
     client: &RelayClient,
     agent: &str,
@@ -148,11 +148,14 @@ pub async fn ack_held_roles_for_topics(
         if !active || holder != agent || role.is_empty() {
             continue;
         }
-        if let Some((_, seq)) = topic_seqs.iter().find(|(t, s)| t == role && s.0 > 0) {
+        for (topic, seq) in topic_seqs {
+            if seq.0 <= 0 {
+                continue;
+            }
             let _ = client
                 .post_json(
                     "/v2/roles/ack",
-                    &json!({"role": role, "agent": agent, "seq": seq.0}),
+                    &json!({"role": role, "agent": agent, "team": topic, "seq": seq.0}),
                 )
                 .await;
         }

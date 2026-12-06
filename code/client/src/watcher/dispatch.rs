@@ -5,12 +5,20 @@ use crate::seats::{
     external_push_configured, external_push_role, format_nudge_with_roles, push_to_external,
     push_to_seat, seat_is_alive, PushOutcome,
 };
-use pulsar_core::policy::is_role_address;
+use pulsar_core::policy::{canonical_role_recipient, is_role_address};
 use pulsar_core::state_db::{SeatRecord, StateDb};
 use pulsar_core::types::{CursorBucket, ServerSeq, WireMessage};
 use pulsar_core::watch_store::WatchStore;
 use serde_json::json;
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn now_epoch_f64() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
 
 pub(super) fn process_incoming_message(
     live_instance: &str,
@@ -37,7 +45,7 @@ pub(super) fn process_incoming_message(
 
     if let Ok(mut db) = StateDb::open_default() {
         let role_holders = watch_store.load_active_role_holders().unwrap_or_default();
-        let (mut ack_holders, delivered_seats) =
+        let (ack_targets, delivered_seats) =
             dispatch_to_matching_seats(&db, watch_store, msg, &role_holders);
 
         if let Some(ext_role) = external_push_role() {
@@ -45,28 +53,46 @@ pub(super) fn process_incoming_message(
                 let nudge = format_nudge_with_roles(&msg.team, msg, &role_holders);
                 let team = msg.team.clone();
                 let seq = msg.seq;
-                if is_role_address(&msg.team, &msg.to)
-                    && role_holders.get(&msg.team).is_some_and(|h| h == &ext_role)
-                    && !ack_holders.iter().any(|h| h == &ext_role)
-                {
-                    ack_holders.push(ext_role.clone());
-                }
-                tokio::task::spawn_blocking(move || match push_to_external(&nudge) {
-                    PushOutcome::Delivered(via) => eprintln!(
-                        "{} pulsar watch: delivered topic={} msg={} seat={ext_role} via={via}",
-                        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
-                        team, seq
-                    ),
-                    PushOutcome::Unaddressable(reason) => eprintln!(
-                        "{} pulsar watch: skip topic={} msg={} seat={ext_role} reason={reason}",
-                        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
-                        team, seq
-                    ),
-                    PushOutcome::Failed(err) => eprintln!(
-                        "{} pulsar watch: fail topic={} msg={} seat={ext_role} err={err}",
-                        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
-                        team, seq
-                    ),
+                let ack_role = canonical_role_recipient(&msg.to)
+                    .filter(|r| role_holders.get(*r).is_some_and(|h| h == &ext_role))
+                    .map(ToString::to_string);
+                let cfg_opt = db.load_config().ok().flatten();
+                tokio::spawn(async move {
+                    let outcome = tokio::task::spawn_blocking(move || push_to_external(&nudge)).await;
+                    match outcome {
+                        Ok(PushOutcome::Delivered(via)) => {
+                            eprintln!(
+                                "{} pulsar watch: delivered topic={} msg={} seat={ext_role} via={via}",
+                                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                                team, seq
+                            );
+                            if let (Some(role), Some(cfg)) = (ack_role, cfg_opt) {
+                                if let Ok(client) = RelayClient::from_config(&cfg) {
+                                    let _ = client
+                                        .post_json(
+                                            "/v2/roles/ack",
+                                            &json!({"role": role, "agent": ext_role, "team": team, "seq": seq}),
+                                        )
+                                        .await;
+                                }
+                            }
+                        }
+                        Ok(PushOutcome::Unaddressable(reason)) => eprintln!(
+                            "{} pulsar watch: skip topic={} msg={} seat={ext_role} reason={reason}",
+                            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                            team, seq
+                        ),
+                        Ok(PushOutcome::Failed(err)) => eprintln!(
+                            "{} pulsar watch: fail topic={} msg={} seat={ext_role} err={err}",
+                            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                            team, seq
+                        ),
+                        Err(err) => eprintln!(
+                            "{} pulsar watch: fail topic={} msg={} seat={ext_role} err={err}",
+                            chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                            team, seq
+                        ),
+                    }
                 });
             }
         }
@@ -83,17 +109,17 @@ pub(super) fn process_incoming_message(
             }
         }
 
-        if !ack_holders.is_empty() {
+        if !ack_targets.is_empty() {
             if let Ok(Some(cfg)) = db.load_config() {
                 if let Ok(client) = RelayClient::from_config(&cfg) {
                     let team = msg.team.clone();
                     let seq = msg.seq;
                     tokio::spawn(async move {
-                        for holder in ack_holders {
+                        for (role, holder) in ack_targets {
                             let _ = client
                                 .post_json(
                                     "/v2/roles/ack",
-                                    &json!({"role": team, "agent": holder, "seq": seq}),
+                                    &json!({"role": role, "agent": holder, "team": team, "seq": seq}),
                                 )
                                 .await;
                         }
@@ -109,13 +135,13 @@ fn dispatch_to_matching_seats(
     watch_store: &mut WatchStore,
     msg: &WireMessage,
     role_holders: &HashMap<String, String>,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<(String, String)>, Vec<String>) {
     let Ok(seats) = db.list_seats() else {
         return (Vec::new(), Vec::new());
     };
     let nudge = format_nudge_with_roles(&msg.team, msg, role_holders);
-    let is_role_msg = is_role_address(&msg.team, &msg.to);
-    let mut delivered_role_holders = Vec::new();
+    let target_role = canonical_role_recipient(&msg.to);
+    let mut delivered_role_targets = Vec::new();
     let mut delivered_seats = Vec::new();
     for seat in seats {
         if !seat_matches_message(&seat, msg, role_holders) {
@@ -150,8 +176,10 @@ fn dispatch_to_matching_seats(
                     msg.seq,
                 );
                 delivered_seats.push(seat.name.clone());
-                if is_role_msg {
-                    delivered_role_holders.push(seat.name.clone());
+                if let Some(role) = target_role {
+                    if role_holders.get(role).is_some_and(|h| h == &seat.name) {
+                        delivered_role_targets.push((role.to_string(), seat.name.clone()));
+                    }
                 }
             }
             PushOutcome::Unaddressable(reason) => {
@@ -176,19 +204,20 @@ fn dispatch_to_matching_seats(
                     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
                     msg.team, msg.seq, seat.name, seat.kind, err
                 );
+                let retry_at = now_epoch_f64() + 15.0;
                 let _ = watch_store.record_seat_result(
                     &seat.name,
                     seat.kind,
                     "degraded",
                     &err,
                     15,
-                    0.0,
+                    retry_at,
                     msg.seq,
                 );
             }
         }
     }
-    (delivered_role_holders, delivered_seats)
+    (delivered_role_targets, delivered_seats)
 }
 
 pub(super) fn seat_matches_message(

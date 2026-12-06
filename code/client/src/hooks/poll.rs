@@ -54,7 +54,12 @@ pub(super) fn poll_cached_unread(runtime: &str, event: &str, claude_sid: &str) -
         Err(_) => return Ok(None),
     };
     let teams = db.effective_monitored_teams()?;
-    let instance_id = db.current_instance_id()?.unwrap_or_default();
+    let instance_id = watch
+        .latest_cursor_instance()
+        .ok()
+        .flatten()
+        .or_else(|| db.current_instance_id().ok().flatten())
+        .unwrap_or_default();
     let mut after_map = HashMap::new();
     for team in &teams {
         let cursor = db

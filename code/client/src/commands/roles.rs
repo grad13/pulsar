@@ -77,13 +77,17 @@ async fn claim_role_inner(
         }
     };
 
-    // Subscription invariant: ensure claimed role's parent topic is subscribed and recorded on seat
+    // Subscription invariant: ensure seat exists, claimed role's topic is subscribed, and roles_cache is fresh
+    let _ = crate::seats::auto_register_seat(&mut db, &identity.agent);
     if let Some(topic) = role_subscription_topic(&role) {
         let _ = db.add_subscription(topic);
         crate::seats::ensure_seat_topic(&mut db, &identity.agent, topic);
     }
 
     let generation = resp.get("generation").and_then(|v| v.as_i64()).unwrap_or(0);
+    if let Ok(mut watch) = pulsar_core::watch_store::WatchStore::open_default() {
+        let _ = watch.upsert_role_holder(&role, &identity.agent, generation, true);
+    }
     println!("Claimed role '{role}' as '{}' (gen={generation})", identity.agent);
     let guidance = role_claim_guidance(&role);
     if !guidance.is_empty() {
@@ -176,12 +180,11 @@ async fn register_and_announce_hello(claimed_role: &str, message: Option<String>
 
     let cfg = require_config(&db)?;
     let identity = resolve_effective_identity(&cfg.agent, "");
-    let _ = crate::seats::auto_register_seat(&mut db, &identity.agent);
-    if let Ok(seats) = db.list_seats() {
-        if let Some(seat) = seats.into_iter().find(|s| s.name == identity.agent) {
-            if let Ok(mut watch) = pulsar_core::watch_store::WatchStore::open_default() {
-                let _ = watch.record_seat_result(&seat.name, seat.kind, "addressable", "hello", 0, 0.0, 0);
-            }
+    crate::seats::ensure_current_seat(&mut db, &identity.agent);
+    if !claimed_role.is_empty() {
+        if let Some(topic) = role_subscription_topic(&claimed_role) {
+            let _ = db.add_subscription(topic);
+            crate::seats::ensure_seat_topic(&mut db, &identity.agent, topic);
         }
     }
     let cwd = env::current_dir().unwrap_or_default();

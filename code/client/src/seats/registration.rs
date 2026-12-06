@@ -88,7 +88,7 @@ pub fn ensure_current_seat(db: &mut StateDb, agent: &str) {
                                 agent,
                                 SeatKind::Agy,
                                 "addressable",
-                                "agy-creds-saved",
+                                "agy-creds-pending-replay",
                                 0,
                                 0.0,
                                 st.last_unread_seq,

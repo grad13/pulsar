@@ -1,9 +1,11 @@
 //! Native push dispatch to local seats (Antigravity agentapi / Codex queue) and AGY driver diagnostics.
 
-use pulsar_core::state_db::{SeatRecord, StateDb};
+use pulsar_core::state_db::{AgySessionCreds, SeatRecord, StateDb};
 use pulsar_core::types::SeatKind;
 use std::env;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::process::Command;
+use std::time::Duration;
 
 use super::claude_push::push_claude;
 
@@ -48,10 +50,63 @@ pub fn diagnose_agy_push_driver() -> String {
     }
 }
 
+fn tcp_endpoint_alive(ls_address: &str) -> bool {
+    let bare = ls_address
+        .trim()
+        .strip_prefix("http://")
+        .or_else(|| ls_address.trim().strip_prefix("https://"))
+        .unwrap_or(ls_address.trim());
+    let Ok(addrs) = bare.to_socket_addrs() else {
+        return false;
+    };
+    let timeout = Duration::from_millis(50);
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolves and caches `agy_sessions` credentials for `conv_id` by checking active
+/// Antigravity LS endpoints registered by the `pulsar-arm` startup sidecar.
+pub fn resolve_agy_session_from_ls(db: &mut StateDb, conv_id: &str) -> Option<AgySessionCreds> {
+    if let Ok(Some(existing)) = db.load_agy_session(conv_id) {
+        return Some(existing);
+    }
+    let agy_bin = find_agy_binary()?;
+    let endpoints = db.list_agy_ls_endpoints().ok()?;
+    for ep in endpoints {
+        if !tcp_endpoint_alive(&ep.ls_address) {
+            let _ = db.remove_agy_ls_endpoint(&ep.ls_address);
+            continue;
+        }
+        let mut cmd = Command::new(&agy_bin);
+        cmd.args(["agentapi", "get-conversation-metadata", conv_id])
+            .env("ANTIGRAVITY_LS_ADDRESS", &ep.ls_address);
+        if let Some(ref csrf) = ep.csrf_token {
+            cmd.env("ANTIGRAVITY_CSRF_TOKEN", csrf);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let _ = db.save_agy_session(conv_id, &ep.ls_address, ep.csrf_token.as_deref());
+                return db.load_agy_session(conv_id).ok().flatten();
+            }
+        }
+    }
+    None
+}
+
 fn push_agy(db: &StateDb, seat: &SeatRecord, nudge: &str) -> PushOutcome {
     let creds = match db.load_agy_session(&seat.target) {
         Ok(Some(c)) => c,
-        _ => return PushOutcome::Unaddressable("no-agy-session-creds".into()),
+        _ => match StateDb::open_default()
+            .ok()
+            .and_then(|mut rw| resolve_agy_session_from_ls(&mut rw, &seat.target))
+        {
+            Some(c) => c,
+            None => return PushOutcome::Unaddressable("no-agy-session-creds".into()),
+        },
     };
     let Some(agy_bin) = find_agy_binary() else {
         return PushOutcome::Unaddressable("agy-missing".into());

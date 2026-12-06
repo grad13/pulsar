@@ -100,17 +100,24 @@ pub fn cross_topic_role_warning(team: &str, recipient: &str) -> Option<String> {
     }
 }
 
+pub fn format_send_receipt(team: &str, recipient: &str, msg_id: i64) -> String {
+    if let Some(role_name) = pulsar_core::policy::canonical_role_recipient(recipient) {
+        let holders = load_role_holders_cached();
+        match holders.get(role_name) {
+            Some(holder) => format!("Sent to {team} -> {recipient} (msg={msg_id}, live={holder})"),
+            None => format!("Sent to {team} -> {recipient} (msg={msg_id}, stocked: role offline)"),
+        }
+    } else {
+        format!("Sent to {team} -> {recipient} (msg={msg_id})")
+    }
+}
+
 pub fn resolve_target_team(target: &str, team_opt: Option<&str>) -> String {
     if let Some(t) = team_opt.map(str::trim).filter(|s| !s.is_empty()) {
         return t.to_string();
     }
     if let Some(topic) = pulsar_core::policy::role_subscription_topic(target) {
         return topic.to_string();
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(inferred) = pulsar_core::identity::infer_topics_from_cwd(&cwd).into_iter().next() {
-            return inferred;
-        }
     }
     "general".to_string()
 }

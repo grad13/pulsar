@@ -1,6 +1,6 @@
 //! `pulsar watch` entry point: owner lock, background tick task, and SSE/poll reconnect loop.
 
-use super::maintenance::{flush_outbox_tick, run_maintenance_tick};
+use super::maintenance::{flush_outbox_tick, replay_recovered_agy_seats, run_maintenance_tick};
 use super::stream::{run_fallback_poll, run_sse_session};
 use crate::client::{require_config, RelayClient};
 use anyhow::{bail, Result};
@@ -33,6 +33,7 @@ pub async fn cmd_watch() -> Result<()> {
         let mut tick = 0u64;
         loop {
             let _ = flush_outbox_tick(&client).await;
+            let _ = replay_recovered_agy_seats(&client).await;
             if tick % 6 == 0 {
                 let _ = run_maintenance_tick(&client).await;
             }
