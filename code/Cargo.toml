@@ -28,3 +28,9 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4", "v7", "fast-rng"] }
+
+[profile.release]
+strip = true
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
